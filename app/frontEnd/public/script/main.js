@@ -550,12 +550,21 @@ function main_func() {
             let { psw_fail_num_str, login_lock_time } = await res.json()
             toastTimer && clearTimeout(toastTimer)
 
-            if (psw_fail_num_str == '0' && login_lock_time != '0') {
+            const remainAttempts = parseInt(psw_fail_num_str, 10)
+            const lockSeconds = parseInt(login_lock_time, 10)
+            const hasRemain = Number.isFinite(remainAttempts)
+            if (Number.isFinite(lockSeconds) && lockSeconds > 0 && hasRemain && remainAttempts <= 0) {
                 createToast(`${t('toast_pwd_failed_limit')}${login_lock_time}S`, 'red')
                 out()
                 toastTimer = createTimer()
                 await needToken()
                 toastTimer && clearTimeout(toastTimer)
+                return null
+            }
+            // 剩余尝试次数 <=1 时禁止再走「登录方式1」：该方式在本固件会被判密码错误，
+            // 每失败一次就消耗一次设备尝试次数，归零后原厂后台 192.168.0.1 也会被锁。
+            if (hasRemain && remainAttempts <= 1 && loginMethod == '1') {
+                createToast(t('toast_pwd_attempt_guard'), 'red')
                 return null
             }
             const cookie = await login()

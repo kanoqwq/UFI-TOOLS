@@ -149,7 +149,9 @@ const login1 = async () => {
             body
         })
         const res_data = await res.json()
-        if (res_data == undefined || res_data == null || res_data.result == '3' || res_data.result == 3) {
+        // LOGIN 失败码：1=Login Fail, 2=duplicateUser, 3=badPassword, 5=锁定
+        const loginFailed = res_data && [1, 2, 3, 5].some(code => res_data.result == code)
+        if (res_data == undefined || res_data == null || loginFailed) {
             return null
         }
         const ck = res.headers.get('kano-cookie').split(';')[0]
@@ -184,7 +186,9 @@ let login2 = async () => {
             body
         })
         const res_data = await res.json()
-        if (res_data == undefined || res_data == null || res_data.result == '3' || res_data.result == 3) {
+        // LOGIN 失败码：1=Login Fail, 2=duplicateUser, 3=badPassword, 5=锁定
+        const loginFailed = res_data && [1, 2, 3, 5].some(code => res_data.result == code)
+        if (res_data == undefined || res_data == null || loginFailed) {
             return null
         }
         //设置全局cookie
