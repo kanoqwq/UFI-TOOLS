@@ -1292,6 +1292,8 @@ APN 错误可能导致设备：
 > - **SMTP2GO**：主机 `mail.smtp2go.com`，端口 `2525`，用户/密码填后台 `Sending > SMTP Users` 里创建的凭据，发件邮箱填已验证的 Sender 地址
 > - **Brevo**：主机 `smtp-relay.brevo.com`，端口 `587`，用户填账号邮箱或 SMTP 登录名，密码填 SMTP Key，发件邮箱填已验证的 Sender 地址
 
+> 🔒 邮件只会通过加密连接发送：走 STARTTLS 的端口（包括 `25`）如果服务器不支持 STARTTLS，发送会直接失败，不会改用明文。主机必须填写与服务器证书一致的域名，不能填 IP。收不到测试邮件时，可打开调试日志查看失败原因。
+
 短信转发支持的占位符包括：
 
 - `{{sms-body}}`

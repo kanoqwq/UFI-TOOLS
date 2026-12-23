@@ -574,7 +574,7 @@
     "toast_please_input_smtp_pwd": "请输入SMTP服务器密码",
     "toast_please_input_smtp_from": "请输入合法的发件邮箱（需包含 @）",
     "toast_please_input_smtp_receive": "请输入收件人邮箱",
-    "toast_smtp_test_mail": "设置成功,系统会向目标邮箱发送一个测试消息，请注意查收~",
+    "toast_smtp_test_mail": "设置成功,系统会向目标邮箱发送一个测试消息，请注意查收~若未收到，请确认端口支持SSL或STARTTLS，且主机名与服务器证书一致",
     "toast_curl_test_msg": "设置成功,系统会向目标地址发送一个测试消息，请注意查收~",
     "toast_request_failed": "请求失败",
     "toast_please_input_curl": "请输入curl请求！",
