@@ -50,6 +50,9 @@ class KanoSMTP(
                 // 部分老设备默认只协商到 TLSv1，会被 Resend / SMTP2GO 等现代服务商直接拒绝
                 // （No appropriate protocol）。显式锁定 TLSv1.2 及以上。
                 props["mail.smtp.ssl.protocols"] = "TLSv1.2"
+                // By default JavaMail does not check the host name in the certificate; both implicit SSL
+                // and STARTTLS must check it
+                props["mail.smtp.ssl.checkserveridentity"] = "true"
 
                 if (smtpPort.trim() in IMPLICIT_SSL_PORTS) {
                     // 隐式 SSL/TLS：连接一建立就完成握手
@@ -60,6 +63,9 @@ class KanoSMTP(
                 } else {
                     // 显式 STARTTLS：先明文连接，再升级为加密
                     props["mail.smtp.starttls.enable"] = "true"
+                    // Fail if the server does not support STARTTLS; never send the password or SMS
+                    // content in plain text
+                    props["mail.smtp.starttls.required"] = "true"
                 }
 
                 val session = Session.getInstance(props, object : Authenticator() {
@@ -92,9 +98,11 @@ class KanoSMTP(
             } catch (e: Exception) {
                 KanoLog.e(
                     "UFI_TOOLS_LOG",
-                    "邮件发送失败（发件人：$from / 认证用户名：$username / 服务器：$smtpHost:$smtpPort）：${e.message}。"
+                    "邮件发送失败（发件人：$from / 认证用户名：$username / 服务器：$smtpHost:$smtpPort）：${e.message}（${e.cause?.message ?: "无更多信息"}）。"
                         + "若提示发件地址或域名未验证，请在邮件服务商后台完成发件域/发件地址验证；"
-                        + "若认证失败，请确认「用户名」填的是服务商提供的 SMTP 凭据而非发件邮箱。",
+                        + "若认证失败，请确认「用户名」填的是服务商提供的 SMTP 凭据而非发件邮箱；"
+                        + "若提示 STARTTLS is required，说明该端口不支持加密，请改用服务商的加密端口（如 465/587）；"
+                        + "若提示 Can't verify identity of server，请确认主机填的是服务商提供的域名，与服务器证书一致。",
                     e
                 )
             }

@@ -561,7 +561,7 @@
     "toast_please_input_smtp_pwd": "SMTPサーバーパスワードを入力してください",
     "toast_please_input_smtp_from": "有効な送信元メールアドレス（@ を含む）を入力してください",
     "toast_please_input_smtp_receive": "受信者のメールアドレスを入力してください",
-    "toast_smtp_test_mail": "設定成功。システムはテストメールを送信しますのでご確認ください〜",
+    "toast_smtp_test_mail": "設定成功。システムはテストメールを送信しますのでご確認ください〜届かない場合は、ポートがSSLまたはSTARTTLSに対応し、ホスト名がサーバー証明書と一致しているか確認してください",
     "toast_curl_test_msg": "設定成功。システムはテストメッセージを送信しますのでご確認ください〜",
     "toast_request_failed": "リクエスト失敗",
     "toast_please_input_curl": "curlリクエストを入力してください！",

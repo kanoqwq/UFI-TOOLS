@@ -560,7 +560,7 @@
     "toast_please_input_smtp_pwd": "Enter SMTP password",
     "toast_please_input_smtp_from": "Enter a valid sender email (must contain @)",
     "toast_please_input_smtp_receive": "Enter recipient email",
-    "toast_smtp_test_mail": "Test mail sent, check inbox",
+    "toast_smtp_test_mail": "Test mail sent, check inbox. If it does not arrive, make sure the port supports SSL or STARTTLS and the host matches the server certificate",
     "toast_curl_test_msg": "Test sent to target address",
     "toast_request_failed": "Request failed",
     "toast_please_input_curl": "Enter curl command",
