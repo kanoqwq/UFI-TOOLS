@@ -307,7 +307,7 @@
     "at_result_title": "Kết quả thực thi",
     "advance_title": "Tính năng nâng cao",
     "advance_warning": "⚠️ Cảnh báo: Tính năng này dành cho người dùng nâng cao quen thuộc với thiết bị. Người dùng thông thường không nên sử dụng tùy tiện, vì có thể gây lỗi thiết bị, mất dữ liệu hoặc các vấn đề không thể khắc phục.",
-    "advance_feature_list": "⚠️ Lưu ý: Sau khi bật tính năng nâng cao, không được tắt công tắc chia sẻ tệp, nếu không các tính năng nâng cao sẽ ngừng hoạt động!! Tính năng nâng cao: Tối ưu thư mục Samba (bao gồm lưu trữ ngoài), terminal TTYD (cổng 1146, tích hợp RootShell), chặn truy cập IPv6 đến các cổng nhạy cảm, hỗ trợ script khi khởi động/định kỳ. Nếu vô hiệu hóa bị lỗi, vui lòng chạy sh /sdcard/unlock_samba.sh rồi khởi động lại. (Thanks @AiCherub)",
+    "advance_feature_list": "⚠️ Lưu ý: Sau khi bật tính năng nâng cao, không được tắt công tắc chia sẻ tệp, nếu không các tính năng nâng cao sẽ ngừng hoạt động!! Tính năng nâng cao: Tối ưu thư mục Samba (bao gồm lưu trữ ngoài), terminal TTYD (cổng 1146, tích hợp RootShell), chặn truy cập IPv6 đến các cổng nhạy cảm, hỗ trợ script khi khởi động/định kỳ. Nếu vô hiệu hóa bị lỗi, vui lòng chạy sh /data/data/com.minikano.f50_sms/files/ufi_root/unlock_samba.sh rồi khởi động lại. (Thanks @AiCherub)",
     "advance_add": "Thêm tính năng nâng cao",
     "advance_remove": "Xóa tính năng nâng cao (Yêu cầu khởi động lại)",
     "advance_disable_update": "Tắt cập nhật(ZXE)",

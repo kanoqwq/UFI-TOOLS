@@ -119,13 +119,13 @@ fun Route.advancedToolsModule(context: Context, targetServerIP: String) {
                 chmod 777 /data/samba/etc/smb.conf
                 chattr -i /data/samba/etc/smb.conf
                 rm -f /data/samba/etc/smb.conf
-                KEEP_ALIVE_LOCK=/data/local/tmp/ufi_keep_alive.lock
+                KEEP_ALIVE_LOCK=/data/adb/ufi_tools/ufi_keep_alive.lock
                 KEEP_ALIVE_PID=${'$'}(cat ${'$'}KEEP_ALIVE_LOCK/pid 2>/dev/null)
                 # Let cat handle /proc read errors; old tr must only read from a pipe.
                 if [ -n "${'$'}KEEP_ALIVE_PID" ] && [ -r "/proc/${'$'}KEEP_ALIVE_PID/cmdline" ] && cat "/proc/${'$'}KEEP_ALIVE_PID/cmdline" 2>/dev/null | tr '\000' ' ' | grep 'ufi_keep_alive[.]sh' >/dev/null 2>&1; then
                     kill "${'$'}KEEP_ALIVE_PID" 2>/dev/null || true
                 fi
-                rm -rf ${'$'}KEEP_ALIVE_LOCK
+                rm -rf /data/adb/ufi_tools
                 sync
             """.trimIndent()
 
