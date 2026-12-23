@@ -28,6 +28,18 @@ object KanoAuth {
         "/api/uploads"
     )
 
+    // Only browsers send Origin, so a request without it is not treated as cross-site
+    fun isCrossOrigin(origin: String?, host: String?): Boolean {
+        if (origin.isNullOrBlank()) return false
+        val defaultPort = when (origin.trim().substringBefore("://", "").lowercase()) {
+            "http" -> ":80"
+            "https" -> ":443"
+            else -> return true
+        }
+        fun normalize(h: String) = h.trim().lowercase().removeSuffix(defaultPort)
+        return host == null || normalize(origin.substringAfter("://")) != normalize(host)
+    }
+
     fun checkAuth(call: ApplicationCall, context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val tokenStored = prefs.getString(PREF_LOGIN_TOKEN, "") ?: ""
@@ -45,16 +57,24 @@ object KanoAuth {
 
         val isApi = uri == "/api" || uri.startsWith("/api/")
 
+        if (!isApi) return true
+
         val noAuthRequired =
-            !isApi ||
                     apiWhiteListExact.contains(uri) ||
                     apiWhiteListPrefix.any { prefix ->
                         uri == prefix || uri.startsWith("$prefix/")
                     }
 
-        if (!tokenEnabled || noAuthRequired) return true
-
         val headers = call.request.headers
+
+        // Requests that skip the token check must not come from another site through the user's browser
+        if (!tokenEnabled || noAuthRequired) {
+            if (isCrossOrigin(headers["Origin"], headers["Host"])) return false
+            // Cross-site image and form requests may have no Origin, but they cannot carry custom
+            // headers, so the headers are still required when the token is off
+            return noAuthRequired || (!headers["kano-t"].isNullOrBlank() && !headers["kano-sign"].isNullOrBlank())
+        }
+
         val timestampStr = headers["kano-t"]
         val clientSignature = headers["kano-sign"]
         val authHeader = headers["authorization"]
