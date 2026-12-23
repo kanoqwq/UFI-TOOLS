@@ -861,8 +861,8 @@ class KanoUtils {
                     val ADB_IP_ENABLED = sharedPrefs.getString("ADB_IP_ENABLED", "")
                     return  ADB_IP_ENABLED == "true"
             } catch (e: Exception) {
-                //默认是Enabled
-                true
+                // If the setting cannot be read, do not expose wireless ADB
+                false
             }
         }
 
@@ -1275,28 +1275,31 @@ class KanoUtils {
                 return false
             }
 
+            val lanEnabled = isADBAutoBootUpEnabled(context)
             val result = RootShell.sendCommandToSocket(
-                """
-                    setprop service.adb.tcp.port 5555
-                    port_status=${'$'}?
-                    actual_port="${'$'}(getprop service.adb.tcp.port)"
-                    setprop ctl.restart adbd
-                    restart_status=${'$'}?
-                    printf 'KANO_ADBD_WAKE_STATUS=%s:%s:%s\n' "${'$'}port_status" "${'$'}restart_status" "${'$'}actual_port"
-                """.trimIndent(),
+                AdbListenScope.buildApplyScript(lanEnabled, isUsbDebuggingEnabled(context)),
                 socketPath.absolutePath,
                 timeout = 3_000
             ) ?: return false
 
-            val success = result.lineSequence().any {
-                it.trim() == "KANO_ADBD_WAKE_STATUS=0:0:5555"
-            }
+            val success = AdbListenScope.isApplied(result, lanEnabled)
             if (success) {
                 KanoLog.d("UFI_TOOLS_LOG", "已通过高级功能提交 adbd 重启")
             } else {
                 KanoLog.w("UFI_TOOLS_LOG", "高级功能唤醒 adbd 失败: $result")
             }
             return success
+        }
+
+        // Without the advanced features, try to close the exposed port left by older
+        // versions with the app's own permissions
+        fun tryCloseLanAdbdWithoutRoot(context: Context): Boolean {
+            val result = ShellKano.runShellCommand(
+                AdbListenScope.buildApplyScript(false, isUsbDebuggingEnabled(context)),
+                escaped = true,
+                timeoutSec = 5
+            )
+            return AdbListenScope.isApplied(result, false)
         }
 
         suspend fun waitAdvancedFuncAndWakeAdbd(context:Context, timeoutSeconds: Int = 60): Boolean{
@@ -1320,9 +1323,10 @@ class KanoUtils {
 
                     val result =
                         RootShell.sendCommandToSocket(
-                            """setprop service.adb.tcp.port 5555
-                                          setprop ctl.restart adbd
-                                          """.trimIndent(),
+                            AdbListenScope.buildApplyScript(
+                                isADBAutoBootUpEnabled(context),
+                                isUsbDebuggingEnabled(context)
+                            ),
                             socketPath.absolutePath
                         )
 

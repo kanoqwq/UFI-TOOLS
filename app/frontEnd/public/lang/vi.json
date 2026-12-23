@@ -417,7 +417,7 @@
     "btn_confirm_question": "Xác nhận?",
     "advanced_tools_on": "Đã kích hoạt",
     "advanced_tools_off": "Đã tắt",
-    "network_adb_status": "Trạng thái ADB mạng",
+    "network_adb_status": "Trạng thái kết nối ADB",
     "adb_status_active": "Đã kích hoạt",
     "adb_status_waiting": "Đang chờ",
     "usb_debugging": "Gỡ lỗi USB",
