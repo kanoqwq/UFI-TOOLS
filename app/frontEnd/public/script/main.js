@@ -7034,12 +7034,12 @@ echo ${flag ? '1' : '0'} > /sys/devices/system/cpu/cpu3/online
 
             const saveBootup = async (cmd, proto) => {
                 const line = `(${cmd} >/dev/null 2>&1 &) # UFI-TOOLS ${proto} ${port}`;
-                const shell = `grep -qxF '${line}' /sdcard/ufi_tools_boot.sh 2>/dev/null || echo '${line}' >> /sdcard/ufi_tools_boot.sh`;
+                const shell = `grep -qxF '${line}' ${UFI_BOOT_SCRIPT_PATH} 2>/dev/null || echo '${line}' >> ${UFI_BOOT_SCRIPT_PATH}`;
                 await runShellWithRoot(shell);
             };
 
             const removeAllBootup = async () => {
-                await runShellWithRoot(`sed -i '/# UFI-TOOLS .* ${port}/d' /sdcard/ufi_tools_boot.sh 2>/dev/null`);
+                await runShellWithRoot(`sed -i '/# UFI-TOOLS .* ${port}$/d' ${UFI_BOOT_SCRIPT_PATH} 2>/dev/null`);
             };
 
             // 先清理当前系统旧规则，避免重复

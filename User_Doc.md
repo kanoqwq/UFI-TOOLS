@@ -1933,8 +1933,16 @@ pci earfcn rat 三个参数是由用户自定义的，需要用户根据实际�
 
 **开机自启与脚本与定时脚本仅在高级功能启用时生效。**
 
-自启脚本路径位置：`/sdcard/ufi_tools_boot.sh`
-定时脚本路径位置：`/sdcard/ufi_tools_schedule.sh`
+自启脚本路径位置：`/data/data/com.minikano.f50_sms/files/ufi_root/ufi_tools_boot.sh`
+定时脚本路径位置：`/data/data/com.minikano.f50_sms/files/ufi_root/ufi_tools_schedule.sh`
+
+这两个脚本以 root 权限执行，因此存放在只有 root 能读写的目录里：
+
+- 自启脚本可以在高级功能的“编辑启动脚本”中修改
+- 其他方式修改时，先把写好的脚本传到内部存储，再在 TTYD 中复制过去，例如 `cp /sdcard/my.sh /data/data/com.minikano.f50_sms/files/ufi_root/ufi_tools_schedule.sh`
+- 旧版本放在 `/sdcard` 下的同名脚本，会在更新后自动搬过来一次，原文件改名为 `.migrated` 结尾。之后再放到 `/sdcard` 的脚本不会执行
+- 直接写入 `/sdcard/ufi_tools_boot.sh` 或 `/sdcard/ufi_tools_schedule.sh` 的插件不再生效，需要改用新路径（通过 RootShell 写入）
+- 卸载应用或清除应用数据会删除这两个脚本，请提前备份；之后需要重新添加高级功能
 
 相关能力包括：
 
@@ -2062,7 +2070,7 @@ pci earfcn rat 三个参数是由用户自定义的，需要用户根据实际�
 
 - 若高级功能相关配置异常，可按界面提示执行：
 
-`sh /sdcard/unlock_samba.sh`
+`sh /data/data/com.minikano.f50_sms/files/ufi_root/unlock_samba.sh`
 
 然后重启设备。
 
@@ -2288,7 +2296,7 @@ pci earfcn rat 三个参数是由用户自定义的，需要用户根据实际�
 若高级功能启用后出现异常，应先停止继续叠加修改。涉及 `RootShell`、启动脚本、小核控制、Boot 提取等能力时，应逐项回退最近变更，缩小问题范围。
 
 若因文件共享相关配置导致高级功能异常，可按界面提示执行恢复命令：
-`sh /sdcard/unlock_samba.sh`
+`sh /data/data/com.minikano.f50_sms/files/ufi_root/unlock_samba.sh`
 
 执行后重启设备，再重新检查高级功能状态。
 

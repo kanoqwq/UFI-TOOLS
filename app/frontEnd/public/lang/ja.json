@@ -308,7 +308,7 @@
     "at_result_title": "実行結果",
     "advance_title": "高度な機能",
     "advance_warning": "⚠️上級者向け。誤操作に注意。",
-    "advance_feature_list": "⚠️ 注意: 高度な機能を有効化した後は、ファイル共有スイッチをオフにしないでください。無効にすると高度な機能が使えなくなります!! 高度な機能: Sambaディレクトリの最適化（外部ストレージ含む）、TTYDターミナル（1146ポート、RootShell内蔵）、IPv6での機微ポートアクセス遮断、起動/定時スクリプトのサポート。 無効化でエラーが出た場合は sh /sdcard/unlock_samba.sh を実行し、再起動してください。(Thanks @AiCherub)",
+    "advance_feature_list": "⚠️ 注意: 高度な機能を有効化した後は、ファイル共有スイッチをオフにしないでください。無効にすると高度な機能が使えなくなります!! 高度な機能: Sambaディレクトリの最適化（外部ストレージ含む）、TTYDターミナル（1146ポート、RootShell内蔵）、IPv6での機微ポートアクセス遮断、起動/定時スクリプトのサポート。 無効化でエラーが出た場合は sh /data/data/com.minikano.f50_sms/files/ufi_root/unlock_samba.sh を実行し、再起動してください。(Thanks @AiCherub)",
     "advance_add": "高度な機能を追加",
     "advance_remove": "高度な機能を削除（再起動で有効）",
     "advance_disable_update": "更新を無効にする(ZXE)",

@@ -1,9 +1,13 @@
 #!/system/bin/sh
 
-LOG_FILE="/sdcard/smb_log.log"
+# State directory that only root can enter (logs, boot flag, process locks)
+STATE_DIR="/data/adb/ufi_tools"
+
+LOG_FILE="$STATE_DIR/smb_log.log"
 MAX_SIZE=$((4 * 1024 * 1024))  # 4MB = 4 * 1024 * 1024 bytes
 
-FLAG_FILE="/data/local/tmp/boot_once.flag"
+FLAG_FILE="$STATE_DIR/boot_once.flag"
+OLD_FLAG_FILE="/data/local/tmp/boot_once.flag"
 THRESHOLD=120  # uptime 120s
 
 SOCKET_DIR="/data/data/com.minikano.f50_sms/files"
@@ -11,8 +15,11 @@ SOCKET_FILE="$SOCKET_DIR/kano_root_shell.sock"
 SOCAT_PATH="/data/data/com.minikano.f50_sms/files/socat"
 TTYD_PATH="/data/data/com.minikano.f50_sms/files/ttyd"
 LOGIN_PATH="/data/data/com.minikano.f50_sms/files/login.sh"
-BOOTUP_SCRIPT_PATH="/sdcard/ufi_tools_boot.sh"
-SCHEDULE_SCRIPT_PATH="/sdcard/ufi_tools_schedule.sh"
+# User scripts that run as root. They must be in a subdirectory: the app deletes the
+# regular files in files/ when it starts
+ROOT_SCRIPT_DIR="$SOCKET_DIR/ufi_root"
+BOOTUP_SCRIPT_PATH="$ROOT_SCRIPT_DIR/ufi_tools_boot.sh"
+SCHEDULE_SCRIPT_PATH="$ROOT_SCRIPT_DIR/ufi_tools_schedule.sh"
 KEEP_ALIVE_SCRIPT_PATH="$SOCKET_DIR/ufi_keep_alive.sh"
 
 UNLOCK_SAMBA_CONF='#!/system/bin/sh
@@ -62,8 +69,14 @@ _sg_comm() {
 
 _sg_ppid_start() {
     [ -r "/proc/$1/stat" ] || return 1
-    set -- $(cat "/proc/$1/stat" 2>/dev/null) || return 1
-    echo "$4 ${22}"
+    _stat="$(cat "/proc/$1/stat" 2>/dev/null)" || return 1
+    # A process chooses its own name, which may contain spaces and brackets, so drop everything
+    # up to the last closing bracket before splitting
+    set -- ${_stat##*\)}
+    # Used in comparisons and arithmetic later, so these must be digits only
+    case "$2" in ''|*[!0-9]*) return 1 ;; esac
+    case "${20}" in ''|*[!0-9]*) return 1 ;; esac
+    echo "$2 ${20}"
 }
 
 _sg_is_child_socat() {
@@ -124,6 +137,8 @@ socat_guard_once() {
 
     for _d in /proc/[0-9]*; do
         [ -r "$_d/comm" ] || continue
+        # Only look at processes owned by root
+        [ -O "$_d" ] || continue
         _pid="${_d#/proc/}"
 
         IFS= read -r _name < "$_d/comm" || continue
@@ -178,6 +193,7 @@ socat_guard_once() {
     _count2=0
     for _d in /proc/[0-9]*; do
         [ -r "$_d/comm" ] || continue
+        [ -O "$_d" ] || continue
         IFS= read -r _name < "$_d/comm" || continue
         [ "$_name" = "socat" ] && _count2=$(( _count2 + 1 ))
     done
@@ -209,7 +225,7 @@ check_ttyd_running(){
       # fallback to ps -ef if pgrep fails
       if ! ps -ef | grep "ttyd --writable --port 1146 $LOGIN_PATH" | grep -v grep > /dev/null; then
           echo "[`date`] start ttyd..." >> "$LOG_FILE"
-          export PATH="/data/data/com.minikano.f50_sms/files:/data/data/com.termux/files/usr/bin:$PATH"
+          export PATH="/data/data/com.minikano.f50_sms/files:$PATH"
           "$TTYD_PATH" --writable --port 1146 $LOGIN_PATH &
       fi
   fi
@@ -244,6 +260,62 @@ start_ufi_keep_alive() {
     else
         nohup sh "$KEEP_ALIVE_SCRIPT_PATH" </dev/null >/dev/null 2>&1 &
     fi
+}
+
+# Create a directory that only root can enter
+make_root_dir() {
+    if [ -L "$1" ] || [ ! -d "$1" ]; then
+        rm -f "$1"
+        (umask 077; mkdir -p "$1")
+    fi
+    chown 0:0 "$1"
+    chmod 700 "$1"
+}
+
+# Older versions kept the scripts in /sdcard, where other apps can rewrite them. Move them
+# once after the update; scripts in /sdcard are no longer run after that
+migrate_scripts() {
+    [ -e "$ROOT_SCRIPT_DIR/.migrated" ] && return
+    # Internal storage is not mounted yet; try again next time
+    [ -d /sdcard/Android ] || return
+
+    # Only users who upgraded have an smb.conf locked by root or a boot flag from an
+    # older version
+    _upgraded=0
+    [ -f "$OLD_FLAG_FILE" ] && _upgraded=1
+    _attr="$(lsattr /data/samba/etc/smb.conf 2>/dev/null)"
+    case "${_attr%% *}" in *i*) _upgraded=1 ;; esac
+
+    if [ "$_upgraded" = "1" ]; then
+        for _name in ufi_tools_boot.sh ufi_tools_schedule.sh; do
+            _src="/sdcard/$_name"
+            _dst="$ROOT_SCRIPT_DIR/$_name"
+            [ -f "$_src" ] && [ ! -L "$_src" ] && [ ! -e "$_dst" ] || continue
+            # Do not follow links; after copying, check again that it is a regular file
+            if cp -P "$_src" "$_dst.$$" && [ -f "$_dst.$$" ] && [ ! -L "$_dst.$$" ]; then
+                chown 0:0 "$_dst.$$"
+                chmod 700 "$_dst.$$"
+                mv -f "$_dst.$$" "$_dst" && mv -f "$_src" "$_src.migrated"
+                echo "[`date`] $_src moved to $_dst" >> "$LOG_FILE"
+            else
+                # For example, not enough space; try again next time
+                rm -rf "$_dst.$$"
+                echo "[`date`] failed to move $_src" >> "$LOG_FILE"
+                return
+            fi
+        done
+    fi
+
+    rm -f "$OLD_FLAG_FILE"
+    echo "scripts in /sdcard are no longer executed" > "$ROOT_SCRIPT_DIR/.migrated"
+    sync
+}
+
+prepare_root_files() {
+    make_root_dir "$STATE_DIR"
+    make_root_dir "$ROOT_SCRIPT_DIR"
+    migrate_scripts
+    [ -f "$ROOT_SCRIPT_DIR/unlock_samba.sh" ] || echo "$UNLOCK_SAMBA_CONF" > "$ROOT_SCRIPT_DIR/unlock_samba.sh"
 }
 
 lock_smb_conf(){
@@ -330,9 +402,9 @@ boot_up_script() {
   if [ -f "$BOOTUP_SCRIPT_PATH" ]; then
       echo "[`date`] exec $BOOTUP_SCRIPT_PATH ..." >> "$LOG_FILE"
       sh "$BOOTUP_SCRIPT_PATH"
-  else
-      echo "$BOOTUP_SH" > /sdcard/ufi_tools_boot.sh
-      chmod +x /sdcard/ufi_tools_boot.sh
+  elif [ -e "$ROOT_SCRIPT_DIR/.migrated" ]; then
+      (set -C; echo "$BOOTUP_SH" > "$BOOTUP_SCRIPT_PATH") 2>/dev/null
+      chmod +x "$BOOTUP_SCRIPT_PATH"
       echo "[`date`] $BOOTUP_SCRIPT_PATH not found，skip" >> "$LOG_FILE"
   fi
 
@@ -356,7 +428,6 @@ boot_up_script() {
   iptables -I INPUT 1 -i lo -j ACCEPT
 
   echo "$UNLOCK_SAMBA_CONF" > /cache/unlock_samba.sh
-  echo "$UNLOCK_SAMBA_CONF" > /sdcard/unlock_samba.sh
 
   samba_path
   lock_smb_conf
@@ -376,9 +447,9 @@ schedule_script() {
 
   if [ -f "$SCHEDULE_SCRIPT_PATH" ]; then
       sh "$SCHEDULE_SCRIPT_PATH"
-  else
-      echo "$SCHEDULE_SH" > /sdcard/ufi_tools_schedule.sh
-      chmod +x /sdcard/ufi_tools_schedule.sh
+  elif [ -e "$ROOT_SCRIPT_DIR/.migrated" ]; then
+      (set -C; echo "$SCHEDULE_SH" > "$SCHEDULE_SCRIPT_PATH") 2>/dev/null
+      chmod +x "$SCHEDULE_SCRIPT_PATH"
       echo "[`date`] $SCHEDULE_SCRIPT_PATH not found，skip" >> "$LOG_FILE"
   fi
 
@@ -389,6 +460,8 @@ schedule_script() {
   socat_guard_once >> "$LOG_FILE" 2>&1 &
 }
 
+prepare_root_files
+
 uptime_seconds=$(cut -d. -f1 /proc/uptime)
 now_ts=$(date +%s)
 boot_time=$((now_ts - uptime_seconds))
@@ -398,6 +471,7 @@ if [ -f "$FLAG_FILE" ]; then
 else
     last_boot_time=0
 fi
+case "$last_boot_time" in ''|*[!0-9]*) last_boot_time=0 ;; esac
 
 echo "[`date`] samba_exec.sh start running..." >> "$LOG_FILE"
 echo "[`date`] uptime_seconds=$uptime_seconds, now_ts=$now_ts, boot_time=$boot_time, last_boot_time=$last_boot_time" >> "$LOG_FILE"
