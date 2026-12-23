@@ -84,11 +84,19 @@ class ShellKano {
             }
         }
 
+        // The adb server listens only on a UNIX socket in the app's private directory, so other
+        // apps cannot borrow the authorized connection through localhost:5037
+        fun adbServerSocket(context: Context): String =
+            "localfilesystem:${File(context.filesDir, "kano_adb.sock").absolutePath}"
+
         fun runShellCommand(command: String?, context: Context): String? {
             val output = StringBuilder()
             try {
                 // 设置 HOME 环境变量
-                val env = arrayOf("HOME=${context.filesDir.absolutePath}")
+                val env = arrayOf(
+                    "HOME=${context.filesDir.absolutePath}",
+                    "ADB_SERVER_SOCKET=${adbServerSocket(context)}"
+                )
 
                 // 启动进程（传入环境变量）
                 val process = Runtime.getRuntime().exec(command, env)
@@ -457,6 +465,7 @@ class ShellKano {
                     .redirectErrorStream(true)
                     .apply {
                         environment()["HOME"] = context.filesDir.absolutePath
+                        environment()["ADB_SERVER_SOCKET"] = adbServerSocket(context)
                     }
                     .start()
                 process = startedProcess
@@ -534,51 +543,6 @@ class ShellKano {
             }
         }
 
-        //检测adb存活
-        fun ensureAdbAlive(context: Context): Boolean {
-            try {
-                val adbPath = "shell/adb"
-
-                // 第一次检测
-                var result = executeShellFromAssetsSubfolderWithArgs(context, adbPath, "devices")
-                KanoLog.d("UFI_TOOLS_LOG", "adb device 执行状态：$result")
-
-                if (result?.contains("localhost:5555\tdevice") == true) {
-                    KanoLog.d("UFI_TOOLS_LOG", "adb存活，无需启动")
-                    return true
-                }
-
-                KanoLog.w("UFI_TOOLS_LOG", "adb无设备或已退出，尝试启动")
-
-                // 重启 ADB server
-                executeShellFromAssetsSubfolderWithArgs(context, adbPath, "kill-server")
-                Thread.sleep(1000)
-                executeShellFromAssetsSubfolderWithArgs(context, adbPath, "connect", "localhost")
-
-                // 等待最多 10 秒，设备变为 "device"
-                val maxWaitMs = 10_000
-                val interval = 500
-                var waited = 0
-
-                while (waited < maxWaitMs) {
-                    result = executeShellFromAssetsSubfolderWithArgs(context, adbPath, "devices")
-                    KanoLog.d("UFI_TOOLS_LOG", "等待 ADB 启动中：$result")
-                    if (result?.contains("localhost:5555\tdevice") == true) {
-                        KanoLog.d("UFI_TOOLS_LOG", "ADB连接成功")
-                        return true
-                    }
-                    Thread.sleep(interval.toLong())
-                    waited += interval
-                }
-
-                KanoLog.e("UFI_TOOLS_LOG", "等待ADB device超时")
-                return false
-            } catch (e: Exception) {
-                KanoLog.e("UFI_TOOLS_LOG", "检测/启动ADB失败: ${e.message}")
-                return false
-            }
-        }
-
         fun executeShellFromAssetsSubfolder(
             context: Context,
             assetSubPath: String,
@@ -617,23 +581,20 @@ class ShellKano {
         }
 
 
+        // Set the adbd listening scope from the wireless ADB switch; 5555 is not exposed when
+        // it is off (takes effect the next time adbd starts)
+        fun applyAdbListenProps(context: Context) {
+            runShellCommand(
+                AdbListenScope.buildPropScript(KanoUtils.isADBAutoBootUpEnabled(context)),
+                escaped = true
+            )
+        }
+
         fun runADB(context: Context) {
             //网络adb
             //adb setprop service.adb.tcp.port 5555
             Thread {
-                try {
-                    runShellCommand("/system/bin/setprop persist.service.adb.tcp.port 5555")
-                    runShellCommand("/system/bin/setprop service.adb.tcp.port 5555")
-                    Log.d("UFI_TOOLS_LOG", "网络adb调试prop执行成功")
-                } catch (e: Exception) {
-                    try {
-                        runShellCommand("/system/bin/setprop service.adb.tcp.port 5555")
-                        runShellCommand("/system/bin/setprop persist.service.adb.tcp.port 5555")
-                        Log.d("UFI_TOOLS_LOG", "网络adb调试prop执行成功")
-                    } catch (e: Exception) {
-                        Log.d("UFI_TOOLS_LOG", "网络adb调试prop执行出错： ${e.message}")
-                    }
-                }
+                applyAdbListenProps(context)
                 Thread.sleep(500)
                 try {
                     Log.d("UFI_TOOLS_LOG", "开始进入adb_ip激活流程")
@@ -748,12 +709,6 @@ class ShellKano {
                     Log.d("UFI_TOOLS_LOG", "ADB_WIFI自启动执行错误：${e.message}")
                     e.printStackTrace()
                 }
-
-                Thread.sleep(5000)
-                executeShellFromAssetsSubfolderWithArgs(
-                    context, "shell/adb", "start-server"
-                )
-                ensureAdbAlive(context)
             }.start()
         }
 

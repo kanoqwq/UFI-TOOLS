@@ -417,7 +417,7 @@
     "btn_confirm_question": "confirm?",
     "advanced_tools_on": "Activated",
     "advanced_tools_off": "Deactivated",
-    "network_adb_status": "Network ADB Status",
+    "network_adb_status": "ADB Connection Status",
     "adb_status_active": "Activated",
     "adb_status_waiting": "Waiting",
     "usb_debugging": "USB Debugging",

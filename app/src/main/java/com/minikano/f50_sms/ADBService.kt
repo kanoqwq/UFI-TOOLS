@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import com.minikano.f50_sms.configs.AppMeta
 import com.minikano.f50_sms.modules.PREFS_NAME
+import com.minikano.f50_sms.utils.AdbListenScope
 import com.minikano.f50_sms.utils.BatteryReceiver
 import com.minikano.f50_sms.utils.KanoLog
 import com.minikano.f50_sms.utils.KanoReport.Companion.reportToServer
@@ -43,7 +44,9 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.File
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -63,8 +66,6 @@ class ADBService : Service() {
     private lateinit var batteryReceiver: BatteryReceiver
     private val adbTaskStarted = AtomicBoolean(false)
     private val adbMaintenanceStarted = AtomicBoolean(false)
-    private val adbWakeSignal = LinkedBlockingQueue<Unit>(1)
-    @Volatile private var adbTrackProcess: Process? = null
     @Volatile private var serviceStopping = false
     private var adbObserverRegistered = false
 
@@ -84,6 +85,14 @@ class ADBService : Service() {
         var isExecutedDisabledFOTA = false
         var isExecutingDisabledFOTA = false
         var isExecutedSambaMount = false
+        private val adbWakeSignal = LinkedBlockingQueue<Unit>(1)
+        @Volatile private var adbTrackProcess: Process? = null
+
+        // Wake the keep-alive loop so it applies the new wireless ADB setting right away
+        fun notifyAdbSettingChanged() {
+            adbTrackProcess?.destroy()
+            adbWakeSignal.offer(Unit)
+        }
     }
 
     override fun onCreate() {
@@ -345,27 +354,47 @@ class ADBService : Service() {
             val retryDelaysMs = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000)
             var retryIndex = 0
             var nextAdbdWakeAllowedAtMs = 0L
+            var appliedLan: Boolean? = null
 
             try {
                 val adbFile = File(context.filesDir, "adb")
                 adbFile.setExecutable(true)
+                // Clean up the adb server left by older versions, which listens on localhost:5037
+                killProcessByName("adb")
 
                 while (!serviceStopping && !Thread.currentThread().isInterrupted) {
-                    if (!isUsbDebuggingEnabled(context) && !isADBAutoBootUpEnabled(context)) {
+                    val lanEnabled = isADBAutoBootUpEnabled(context)
+                    val localOpen = isLocalAdbPortOpen()
+                    val lanOpen = if (localOpen) isAdbPortOpenOnLan() else false
+                    val action = AdbListenScope.nextAction(
+                        usbEnabled = isUsbDebuggingEnabled(context),
+                        lanEnabled = lanEnabled,
+                        localOpen = localOpen,
+                        lanOpen = lanOpen,
+                        appliedLan = appliedLan,
+                        canListenLocalOnly = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    )
+
+                    if (action == AdbListenScope.Action.WAIT_SETTING) {
                         updateAdbReady(false, "ADB和无线adb自启开关都未启用")
                         KanoLog.d(TAG, "ADB和无线adb自启开关都未启用，等待系统设置变化")
-                        adbWakeSignal.take()
+                        // Until the LAN address is ready we cannot tell whether 5555 is exposed,
+                        // so check again later
+                        if (localOpen && lanOpen == null) adbWakeSignal.poll(20, TimeUnit.SECONDS) else adbWakeSignal.take()
                         retryIndex = 0
                         continue
                     }
 
-                    if (!isLocalAdbPortOpen()) {
-                        updateAdbReady(false, "localhost:5555 端口不可用")
+                    if (action != AdbListenScope.Action.CONNECT) {
+                        updateAdbReady(false, "localhost:5555 端口不可用或监听范围需要调整")
 
                         val now = SystemClock.elapsedRealtime()
-                        if (now >= nextAdbdWakeAllowedAtMs &&
-                            KanoUtils.tryWakeAdbdViaAdvancedFunc(context)
+                        if (action == AdbListenScope.Action.APPLY &&
+                            (appliedLan != lanEnabled || now >= nextAdbdWakeAllowedAtMs) &&
+                            (KanoUtils.tryWakeAdbdViaAdvancedFunc(context) ||
+                                (localOpen && !lanEnabled && KanoUtils.tryCloseLanAdbdWithoutRoot(context)))
                         ) {
+                            appliedLan = lanEnabled
                             nextAdbdWakeAllowedAtMs = now + 15_000
                             retryIndex = 0
                             KanoLog.d(TAG, "已请求高级功能拉起 adbd，1 秒后检查端口")
@@ -373,8 +402,12 @@ class ADBService : Service() {
                             continue
                         }
 
-                        retryIndex = waitForAdbRetry(retryDelaysMs, retryIndex)
-                        continue
+                        // Even if the listening scope cannot be changed right now, the app can still
+                        // use adbd over loopback
+                        if (!localOpen) {
+                            retryIndex = waitForAdbRetry(retryDelaysMs, retryIndex)
+                            continue
+                        }
                     }
 
                     val connectResult = executeShellFromAssetsSubfolderWithArgs(
@@ -395,7 +428,12 @@ class ADBService : Service() {
 
                     KanoLog.d(TAG, "ADB 已连接，启动 track-devices 事件监听")
                     val wasReady = try {
-                        monitorAdbDevices(adbFile, context)
+                        monitorAdbDevices(adbFile, context, lanEnabled) {
+                            // The LAN or the advanced features may not have been ready when we connected.
+                            // Once they are, close the exposed 5555.
+                            !lanEnabled && appliedLan != false && isAdbPortOpenOnLan() == true &&
+                                (lanOpen == null || KanoUtils.tryWakeAdbdViaAdvancedFunc(context))
+                        }
                     } catch (e: InterruptedException) {
                         throw e
                     } catch (e: Exception) {
@@ -427,10 +465,26 @@ class ADBService : Service() {
         }
     }
 
-    private fun isLocalAdbPortOpen(): Boolean {
+    private fun isLocalAdbPortOpen(): Boolean = isAdbPortOpen("localhost")
+
+    // Connect to a non-loopback address of this device to see whether 5555 is exposed.
+    // Returns null if there is no such address.
+    private fun isAdbPortOpenOnLan(): Boolean? {
+        val address = try {
+            NetworkInterface.getNetworkInterfaces().asSequence()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.asSequence() }
+                .firstOrNull { it is Inet4Address }
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return address.hostAddress?.let { isAdbPortOpen(it) }
+    }
+
+    private fun isAdbPortOpen(host: String): Boolean {
         return try {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress("localhost", 5555), 500)
+                socket.connect(InetSocketAddress(host, 5555), 500)
             }
             true
         } catch (_: Exception) {
@@ -445,13 +499,22 @@ class ADBService : Service() {
         return (retryIndex + 1).coerceAtMost(delays.lastIndex)
     }
 
-    private fun monitorAdbDevices(adbFile: File, context: Context): Boolean {
+    private fun monitorAdbDevices(
+        adbFile: File,
+        context: Context,
+        lanEnabled: Boolean,
+        shouldReconnect: () -> Boolean
+    ): Boolean {
         val process = ProcessBuilder(adbFile.absolutePath, "track-devices")
             .apply {
                 environment()["HOME"] = context.filesDir.absolutePath
+                environment()["ADB_SERVER_SOCKET"] = ShellKano.adbServerSocket(context)
             }
             .start()
         adbTrackProcess = process
+        // The switch may have changed while connecting, when notifyAdbSettingChanged
+        // could not reach this process yet
+        if (KanoUtils.isADBAutoBootUpEnabled(context) != lanEnabled) process.destroy()
         var wasReady = false
 
         val watchdog = adbWatchdogExecutor.scheduleWithFixedDelay(
@@ -459,6 +522,10 @@ class ADBService : Service() {
                 if (!serviceStopping && adbIsReady && !isLocalAdbPortOpen()) {
                     KanoLog.w(TAG, "ADB watchdog 检测到 localhost:5555 已关闭")
                     updateAdbReady(false, "ADB watchdog 端口探测失败")
+                    process.destroy()
+                    adbWakeSignal.offer(Unit)
+                } else if (!serviceStopping && shouldReconnect()) {
+                    KanoLog.d(TAG, "ADB watchdog 重新检查 5555 的监听范围")
                     process.destroy()
                     adbWakeSignal.offer(Unit)
                 }

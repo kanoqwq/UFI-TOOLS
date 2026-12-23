@@ -419,7 +419,7 @@
     "btn_confirm_question": "確認しますか？",
     "advanced_tools_on": "有効",
     "advanced_tools_off": "無効",
-    "network_adb_status": "ネットワークADB状態",
+    "network_adb_status": "ADB接続状態",
     "adb_status_active": "正常",
     "adb_status_waiting": "初期化待ち",
     "usb_debugging_status": "USBデバッグ状態",

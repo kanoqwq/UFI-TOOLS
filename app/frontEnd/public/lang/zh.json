@@ -426,7 +426,7 @@
     "btn_confirm_question": "确认?",
     "advanced_tools_on": "已开启",
     "advanced_tools_off": "未开启",
-    "network_adb_status": "网络ADB状态",
+    "network_adb_status": "ADB连接状态",
     "adb_status_active": "正常",
     "adb_status_waiting": "等待初始化",
     "usb_debugging_status": "USB调试开关",
