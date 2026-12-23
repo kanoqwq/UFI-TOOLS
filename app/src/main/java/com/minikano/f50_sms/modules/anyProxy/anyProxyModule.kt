@@ -2,21 +2,21 @@ package com.minikano.f50_sms.modules.at
 
 import android.content.Context
 import com.minikano.f50_sms.modules.BASE_TAG
+import com.minikano.f50_sms.utils.BodyTooLargeException
 import com.minikano.f50_sms.utils.KanoLog
+import com.minikano.f50_sms.utils.MAX_TEXT_BODY_BYTES
+import com.minikano.f50_sms.utils.isLargerThan
+import com.minikano.f50_sms.utils.receiveBytesLimited
 import io.ktor.server.application.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.http.*
 import io.ktor.server.routing.Route
-import io.ktor.util.toByteArray
 import okhttp3.*
-import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.InetAddress
-import java.net.URI
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 val unsafeHeaderNames = setOf(
@@ -25,8 +25,13 @@ val unsafeHeaderNames = setOf(
     "referer", "origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user",
     "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "via", "x-forwarded-for",
     "x-forwarded-proto", "x-real-ip", "authorization", "content-security-policy",
-    "content-security-policy-report-only", "clear-site-data"
+    "content-security-policy-report-only", "clear-site-data",
+    "cookie", "x-content-type-options", "x-frame-options", "referrer-policy",
+    "service-worker-allowed", "refresh"
 )
+
+// The proxied request body is read fully into memory, so it needs a limit
+private const val MAX_PROXY_BODY_BYTES = 20 * 1024 * 1024
 
 private val proxyHttpClient: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
@@ -34,6 +39,9 @@ private val proxyHttpClient: OkHttpClient = OkHttpClient.Builder()
     .writeTimeout(8, TimeUnit.SECONDS)
     .callTimeout(30, TimeUnit.SECONDS)
     .retryOnConnectionFailure(false)
+    .followRedirects(false) // executeGuarded checks and follows each redirect
+    .followSslRedirects(false)
+    .dns(GuardedDns)
     .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
     .dispatcher(Dispatcher().apply {
         maxRequests = 32
@@ -57,27 +65,6 @@ val forbiddenDomains = listOf(
     "ufi.ztedevice.com"
 )
 
-fun isForbiddenHost(targetUrl: String): Boolean {
-    return try {
-        val uri = URI(targetUrl)
-        val host = uri.host ?: return true
-        if (forbiddenDomains.any { it.equals(host, ignoreCase = true) }) {
-            return true
-        }
-        val addresses = InetAddress.getAllByName(host)
-        addresses.any { address ->
-            address.isAnyLocalAddress || // 0.0.0.0
-            address.isLoopbackAddress || // 127.0.0.1, ::1
-            address.isLinkLocalAddress || // 169.254.x.x
-            address.isSiteLocalAddress // 192.168.x.x, 10.x.x.x, 172.16.x.x
-        }
-    } catch (e: UnknownHostException) {
-        true
-    } catch (e: Exception) {
-        true
-    }
-}
-
 fun Route.anyProxyModule(context: Context) {
     val TAG = "[$BASE_TAG]_anyProxyModule"
 
@@ -86,7 +73,8 @@ fun Route.anyProxyModule(context: Context) {
             val rawPath = call.request.uri.removePrefix("/api/proxy/")
             val targetUrl = rawPath.removePrefix("--")
 
-            if (isForbiddenHost(targetUrl)) {
+            val target = targetUrl.toHttpUrlOrNull()
+            if (target == null || isForbiddenHost(target)) {
                 call.respond(HttpStatusCode.Forbidden, "Access to target address is not allowed.")
                 return@handle
             }
@@ -100,33 +88,27 @@ fun Route.anyProxyModule(context: Context) {
                     HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch
                 )
             ) {
-                val bodyBytes = call.receiveChannel().toByteArray()
+                val bodyBytes = try {
+                    call.receiveBytesLimited(MAX_PROXY_BODY_BYTES)
+                } catch (e: BodyTooLargeException) {
+                    call.respond(HttpStatusCode.PayloadTooLarge, "Request body too large")
+                    return@handle
+                }
                 bodyBytes.toRequestBody(call.request.contentType()?.toString()?.toMediaTypeOrNull())
             } else null
 
             // 构建请求头
-            val headersBuilder = Headers.Builder()
-            for ((key, values) in call.request.headers.entries()) {
-                if (key.startsWith("kano-", ignoreCase = true)) {
-                    KanoLog.d(TAG,"代理请求头检测到$key=$values，已去掉前缀")
-                    if(key.contains("kano-cookie", ignoreCase = true)) {
-                        headersBuilder.add("Cookie", values.first())
-                    }else {
-                        headersBuilder.addUnsafeNonAscii(key.removePrefix("kano-"), values.first())
-                    }
-                } else if (isSafeHeader(key)) {
-                    headersBuilder.addUnsafeNonAscii(key, values.first())
-                }
-            }
+            val proxyHeaders = buildProxyHeaders(call.request.headers.entries())
+            KanoLog.d(TAG, "代理请求头已去掉 kano- 前缀：${proxyHeaders.privateNames}")
 
             val request = Request.Builder()
-                .url(targetUrl)
+                .url(target)
                 .method(method, requestBody)
-                .headers(headersBuilder.build())
+                .headers(proxyHeaders.headers)
                 .build()
 
             try {
-                val response = okHttpClient.newCall(request).execute()
+                val response = executeGuarded(okHttpClient, request, proxyHeaders.privateNames)
                 val responseBody = response.body
                 val statusCode = response.code
                 val contentType = responseBody?.contentType()?.toString()?.let { ContentType.parse(it) }
@@ -141,12 +123,17 @@ fun Route.anyProxyModule(context: Context) {
                             call.response.headers.append("Kano-SetCk", rawCookie)
                             call.response.headers.append("Kano-Set-Cookie", rawCookie)
                         }
-                    } else if (isSafeHeader(name)) {
+                    } else if (isSafeHeader(name) && !lowerName.startsWith("kano-")) {
+                        // UFI-TOOLS uses kano- response headers itself, so the target site must not set them
                         values.forEach { value ->
                             call.response.headers.append(name, value)
                         }
                     }
                 }
+
+                // Proxied content shares the origin of the admin page. Keep its scripts from
+                // running with the identity of that page.
+                call.response.headers.append("Content-Security-Policy", "sandbox")
 
                 val origin = call.request.header("Origin") ?: "*"
                 if (origin != "*") {
@@ -156,8 +143,15 @@ fun Route.anyProxyModule(context: Context) {
                 }
 
                 if (responseBody != null) {
-                    if (contentType?.match(ContentType.Text.Html) == true) {
+                    // Rewrite only when the browser opens the page directly. Responses to fetch and
+                    // HTML that is compressed or too large are streamed unchanged.
+                    if (contentType?.match(ContentType.Text.Html) == true &&
+                        isDocumentRequest(call.request.header("Accept")) &&
+                        response.header("Content-Encoding") == null &&
+                        !responseBody.isLargerThan(MAX_TEXT_BODY_BYTES)
+                    ) {
                         // HTML 模式，替换资源路径
+                        call.response.headers.append("Vary", "Accept")
                         val html = responseBody.string()
                         val baseUrl = targetUrl.substringBeforeLast("/").substringBefore("?")
                         val proxyPrefix = "/api/proxy/--$baseUrl"
@@ -178,6 +172,8 @@ fun Route.anyProxyModule(context: Context) {
                 } else {
                     call.respond(HttpStatusCode.BadGateway, "Empty response body")
                 }
+            } catch (e: ForbiddenTargetException) {
+                call.respond(HttpStatusCode.Forbidden, "Access to target address is not allowed.")
             } catch (e: Exception) {
                 call.respond(HttpStatusCode.BadGateway, "Proxy error: ${e.message}")
             }
