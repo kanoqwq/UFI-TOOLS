@@ -2,10 +2,8 @@ package com.minikano.f50_sms
 
 import android.app.ActivityManager
 import android.app.AppOpsManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -33,7 +31,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.MutableLiveData
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,8 +70,6 @@ class MainActivity : ComponentActivity() {
     private val PREF_AUTO_IP_ENABLED = "auto_ip_enabled"
     private val PREF_ISDEBUG = "kano_is_debug"
     private val PREF_WAKELOCK = "wakeLock"
-    private val serverStatusLiveData = MutableLiveData<Boolean>()
-    private val SERVER_INTENT = "com.minikano.f50_sms.SERVER_STATUS_CHANGED"
     private val UI_INTENT = "com.minikano.f50_sms.UI_STATUS_CHANGED"
     fun hasUsageAccessPermission(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
@@ -217,12 +212,6 @@ class MainActivity : ComponentActivity() {
                     startForegroundService(Intent(context, ADBService::class.java))
                 }
 
-                // 注册广播
-                registerReceiver(
-                    serverStatusReceiver, IntentFilter(SERVER_INTENT),
-                    Context.RECEIVER_EXPORTED
-                )
-
                 val sf = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 AppMeta.setIsEnableLog(context,sf.getBooleanCompat(PREF_ISDEBUG,false))
 
@@ -233,7 +222,7 @@ class MainActivity : ComponentActivity() {
                         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     }
 
-                    val isServerRunning by serverStatusLiveData.observeAsState(false)
+                    val isServerRunning by WebService.serverStatus.observeAsState(false)
                     var gatewayIp by remember {
                         mutableStateOf(
                             sharedPrefs.getString(
@@ -299,7 +288,7 @@ class MainActivity : ComponentActivity() {
                             gatewayIp,
                             versionName = versionName ?: "unknown",
                             onStopServer = {
-                                sendBroadcast(Intent(UI_INTENT).putExtra("status", false))
+                                sendBroadcast(Intent(UI_INTENT).setPackage(packageName).putExtra("status", false))
                                 Toast.makeText(context, "Stoping...", Toast.LENGTH_SHORT).show()
                                 gatewayIp = sharedPrefs.getString(
                                             PREF_GATEWAY_IP,
@@ -390,7 +379,7 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     WakeLock.execWakeLock(getSystemService(Context.POWER_SERVICE) as PowerManager)
                                 }
-                                sendBroadcast(Intent(UI_INTENT).putExtra("status", true))
+                                sendBroadcast(Intent(UI_INTENT).setPackage(packageName).putExtra("status", true))
                                 KanoLog.d("UFI_TOOLS_LOG", "user touched start btn")
                                 runADB()
                             }
@@ -474,22 +463,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }.start()
-    }
-
-    private val serverStatusReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val action = intent?.action
-            if (action == SERVER_INTENT) {
-                val isRunning = intent.getBooleanExtra("status", false) ?: false
-                KanoLog.d("UFI_TOOLS_LOG", "isServerRunning is $isRunning")
-                serverStatusLiveData.postValue(isRunning)
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        unregisterReceiver(serverStatusReceiver)
     }
 
     fun isServiceRunning(serviceClass: Class<*>): Boolean {
