@@ -100,20 +100,23 @@ object SmsPoll {
         try {
             val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
                 .withZone(ZoneId.systemDefault())
-            val smsText = JSONObject.quote(sms_data.body.trim()).removeSurrounding("\"")
-            val smsFrom = sms_data.address
             val smsTime = formatter.format(Instant.ofEpochMilli(sms_data.timestamp))
 
-            //替换并发送
-            var replacedCurl = originalCurl
-                .replace("{{sms-body}}", smsText)
-                .replace("{{sms-time}}", smsTime)
-                .replace("{{sms-from}}", smsFrom).trimIndent()
+            // Split the template before replacing, so SMS content cannot become new curl arguments
+            val args = CurlTemplate.build(originalCurl) { name ->
+                when (name) {
+                    "sms-body" -> sms_data.body.trim()
+                    "sms-time" -> smsTime
+                    "sms-from" -> sms_data.address
+                    // Other placeholders (device status); kept as they are if unknown or unavailable
+                    else -> {
+                        val placeholder = "{{$name}}"
+                        buildStatusSmsMsg(placeholder, context, TAG).takeIf { it != placeholder }
+                    }
+                }
+            }
 
-            //寻找可替换的其他占位符
-            replacedCurl = buildStatusSmsMsg(replacedCurl,context, TAG)
-
-            KanoCURL(context).send(replacedCurl)
+            KanoCURL(context).send(args)
         } catch (e: Exception){
             KanoLog.e(TAG,"短信转发(forwardSmsByCurl)出错：",e)
         }
