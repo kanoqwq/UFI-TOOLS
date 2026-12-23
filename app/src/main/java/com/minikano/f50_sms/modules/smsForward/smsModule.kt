@@ -3,6 +3,7 @@ package com.minikano.f50_sms.modules.smsForward
 import android.content.Context
 import androidx.core.content.edit
 import com.minikano.f50_sms.utils.KanoLog
+import com.minikano.f50_sms.utils.CurlTemplate
 import com.minikano.f50_sms.utils.SmsInfo
 import com.minikano.f50_sms.utils.SmsPoll
 import com.minikano.f50_sms.modules.BASE_TAG
@@ -141,11 +142,15 @@ fun Route.smsModule(context: Context) {
             val originalCurl = json.getString("curl_text")
 
             KanoLog.d(TAG, "是否找到{{sms}}：${originalCurl.contains("{{sms}}")}")
-            KanoLog.d(TAG, "curl配置：$originalCurl")
+            KanoLog.d(TAG, "收到curl配置，长度：${originalCurl.length}")
 
             if (!originalCurl.contains("{{sms-body}}")) throw Exception("没有找到“{{sms-body}}”占位符")
             if (!originalCurl.contains("{{sms-time}}")) throw Exception("没有找到“{{sms-time}}”占位符")
             if (!originalCurl.contains("{{sms-from}}")) throw Exception("没有找到“{{sms-from}}”占位符")
+
+            // A template with a placeholder in an unsafe position cannot be forwarded, so tell
+            // the user why before saving it
+            CurlTemplate.build(originalCurl) { "1" }
 
             // 存储到 SharedPreferences
             val sharedPrefs =
