@@ -28,6 +28,12 @@ class KanoReport {
 
         suspend fun reportToServer() {
             try {
+                // Report nothing until the user accepts the terms
+                if (!AppMeta.isReadUseTerms) {
+                    KanoLog.d("UFI_TOOLS_LOG_report_service","用户未同意协议，跳过上报")
+                    return
+                }
+
                 val uuid = UniqueDeviceIDManager.getUUID()?.trim()
                 if (uuid.isNullOrEmpty()) {
                     KanoLog.d("UFI_TOOLS_LOG_report_service","UUID 为空，跳过上报")
