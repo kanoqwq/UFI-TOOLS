@@ -11,6 +11,15 @@ let loginMethod = localStorage.getItem('login_method') == "1" ? "1" : "0"; //1�
 
 const originFetch = window.fetch;
 
+// Whether the request is same-origin; login data may only be sent to this device
+const isSameOriginUrl = (url) => {
+    try {
+        return new URL(url, window.location.href).origin === window.location.origin
+    } catch {
+        return false
+    }
+}
+
 // 包装fetch
 (() => {
     const of = window.fetch;
@@ -34,6 +43,17 @@ const originFetch = window.fetch;
         const headers = new Headers(init.headers || {});
         const t = Date.now();
         const method = (init.method || 'GET').toUpperCase();
+
+        // Do not sign requests to third-party addresses, and drop the login token and kano-* headers
+        // passed by mistake (an authorization header of the caller's own is kept)
+        if (!isSameOriginUrl(input)) {
+            const auth = headers.get('authorization')
+            if (auth === String(common_headers.authorization) || auth === localStorage.getItem('kano_sms_token')) {
+                headers.delete('authorization')
+            }
+            Array.from(headers.keys()).filter(key => key.startsWith('kano-')).forEach(key => headers.delete(key))
+            return of(input, { ...init, headers });
+        }
 
         //无感验证anyProxy
         if (input.startsWith('/api/proxy')) {
@@ -490,7 +510,7 @@ function fetchWithTimeout(url = '', options = {}, timeout = 10000) {
     return fetch(url, {
         ...options,
         signal: controller.signal,
-        headers: { ...common_headers }
+        headers: isSameOriginUrl(url) ? { ...common_headers } : (options.headers || {})
     })
         .then(response => {
             // 处理响应
