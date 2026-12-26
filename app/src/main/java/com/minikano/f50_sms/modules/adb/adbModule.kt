@@ -131,6 +131,8 @@ fun Route.adbModule(context: Context) {
 
             // 响应
             call.response.headers.append("Access-Control-Allow-Origin", "*")
+            // Apply the new setting to adbd now, so the exposed port closes as soon as it is off
+            ADBService.notifyAdbSettingChanged()
             call.respondText(
                 """{"result":"success","enabled":"$enabled"}""",
                 ContentType.Application.Json
