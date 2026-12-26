@@ -134,6 +134,7 @@ authorization: <SHA256(口令)的小写hex>
 | 精确匹配 | `GET /api/get_custom_head` | 读取插件内容               |
 | 精确匹配 | `GET /api/version_info`    | 应用版本信息               |
 | 精确匹配 | `GET /api/need_token`      | 是否启用口令认证           |
+| 精确匹配 | `POST /api/accept_terms`   | 保存用户已同意使用条款，可在登录前调用 |
 | 精确匹配 | `GET /api/get_theme`       | 主题配置                   |
 | 精确匹配 | `GET /api/SELinux`         | SELinux 状态               |
 | 前缀匹配 | `/api/uploads`、`/api/uploads/...` | 用户上传的文件（图片、脚本等） |
@@ -197,7 +198,7 @@ authorization: <SHA256(口令)的小写hex>
 | GET  | `/api/baseDeviceInfo`   | 获取设备总览信息（电量、温度、CPU、内存、存储、流量等） | 无          | 是 |
 | GET  | `/api/connInfo`         | 获取 `/proc/net` 各协议连接数统计        | 无                                     | 是 |
 | GET  | `/api/cellularUsage`    | 查询时间区间内的蜂窝流量用量             | `startTime`、`endTime`、`method`       | 是 |
-| POST | `/api/accept_terms`     | 记录用户已阅读使用条款                   | 无                                     | 是 |
+| POST | `/api/accept_terms`     | 记录用户已阅读使用条款                   | 无                                     | 否 |
 | POST | `/api/set_nickname`     | 设置设备别名（超 255 字符自动截断）      | JSON：`{ "nickname": "..." }`          | 是 |
 | GET  | `/api/version_info`     | 获取应用版本号、设备型号、别名、协议接受状态 | 无                                 | **否** |
 | GET  | `/api/device_id`        | 获取设备唯一 UUID（用于公告/上报接口）   | 无                                     | 是 |
@@ -636,6 +637,8 @@ GET /api/AT?command=AT%2BCGEQOSRDP%3D1&slot=0
 | 方法 | 路径             | 描述                     | 参数                                   | 是否认证 |
 | ---- | ---------------- | ------------------------ | -------------------------------------- | -------- |
 | GET  | `/api/speedtest` | 下载测速数据（流式）     | Query：`ckSize`（块数量）、`cors`（可选） | 是     |
+| GET  | `/api/iperf3`   | 查询 iperf3 运行状态与开机自启设置 | 无 | 是 |
+| POST | `/api/iperf3`   | 启停 iperf3 或修改开机自启设置 | JSON：`enabled`、`auto_start`（布尔值，至少一个） | 是 |
 
 - 响应为 `application/octet-stream` 二进制流，内容由预生成的 **8MB 随机缓冲块** 重复 `ckSize` 次组成；
 - `ckSize` ≤ 0 或缺省时默认 `4`（即 32MB），上限 `1024`（即 8GB）；
@@ -643,6 +646,18 @@ GET /api/AT?command=AT%2BCGEQOSRDP%3D1&slot=0
 - 存在 `cors` 参数时追加 `Access-Control-Allow-Origin: *` 等响应头（供第三方网页测速使用）；
 - **并发上限 3**：已有 3 个测速连接时返回 HTTP 429（文本"测速请求过多，请稍后再试"）；
 - 客户端可通过流式读取（`ReadableStream`）统计单位时间接收字节数来计算下载速率，前端同时用它做本地测速，蜂窝测速则走 `/api/proxy`。
+
+iperf3 默认关闭；运行开关与开机自启开关独立保存。`{"enabled":true}` 启动服务，`{"enabled":false}` 停止服务；`{"auto_start":true}` 仅启用下一次应用服务启动时的自动启动，不改变当前运行状态。空 POST 请求体等同于 `{"enabled":true}`。
+
+成功响应示例（POST 另有 `"result":"success"`）：
+
+```json
+{"enabled":true,"auto_start":false,"hosts":["192.168.42.1"],"port":5201,"error":null}
+```
+
+服务仅监听可用局域网接口的私有或链路本地 IPv4 地址的 5201 端口，不监听通配地址、蜂窝或 VPN 接口。启用期间每 30 秒检查接口变化，停止后撤销检查。启动失败返回 HTTP 500 与 `error`；参数错误返回 HTTP 400。网页内网测速使用 `/api/speedtest`，无需开启 iperf3。
+
+`enabled` 表示运行开关状态，`hosts` 表示当前已监听的地址。开机自启时若局域网尚未就绪，开关保持开启并在接口就绪后重试；用户仍可关闭运行开关来取消等待。
 
 ------
 
@@ -657,6 +672,7 @@ GET /api/proxy/--https://example.com/api/xxx
 - 路径中 `/api/proxy/` 之后的剩余部分即目标 URL，`--` 前缀**可省略**（会被自动剥离）；
 - 支持任意 HTTP 方法（`GET`/`POST`/`PUT`/`PATCH`/`DELETE` 等），POST/PUT/PATCH 的请求体会原样转发（保留 `Content-Type`）；
 - 该接口受 UFI-TOOLS 鉴权保护，但 `authorization`、`kano-t`、`kano-sign` 等头**不会**被转发给目标服务器；
+- `kano-authorization` 是显式提供给目标站点的凭据，会保留并转换为目标请求的 `Authorization`，与用于 UFI 鉴权的 `authorization` 区分，头名称不区分大小写；
 - **签名注意**：本接口的 `kano-sign` 使用**原始请求路径**（`/api/proxy/--目标URL` 整体，不含 query）计算，见 1.2 节。
 
 **安全限制：**
@@ -706,6 +722,8 @@ Authorization: Bearer abc123
 ```
 
 **前端典型用法**：插件市场自定义仓库拉取、公告 API（`/api/proxy/--https://api.kanokano.cn/ufi_tools_report/...`）、蜂窝网络测速（多线程下载外部测速文件）。
+
+前端 `fetch` 和 `fetchWithTimeout` 直接访问跨源地址时会移除 `Authorization` 和 UFI 的 `kano-` 请求头；需要目标站点鉴权时，通过本机 `/api/proxy/...` 并显式设置 `kano-authorization`。
 
 ------
 

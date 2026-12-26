@@ -53,6 +53,23 @@ fun isSafeHeader(header: String): Boolean {
     return header.lowercase() !in unsafeHeaderNames
 }
 
+// Authenticate the incoming API call first, then remove UFI's headers before forwarding.
+// kano-authorization is explicitly supplied for the target and becomes Authorization.
+internal fun proxyRequestHeaders(entries: Iterable<Map.Entry<String, List<String>>>): Headers {
+    val headers = Headers.Builder()
+    for ((key, values) in entries) {
+        val lower = key.lowercase()
+        if (lower in setOf("authorization", "kano-sign", "kano-t", "kanosign")) continue
+        if (lower.startsWith("kano-")) {
+            val name = if (lower == "kano-cookie") "Cookie" else key.substring(5)
+            values.forEach { headers.addUnsafeNonAscii(name, it) }
+        } else if (isSafeHeader(key)) {
+            values.forEach { headers.addUnsafeNonAscii(key, it) }
+        }
+    }
+    return headers.build()
+}
+
 val forbiddenDomains = listOf(
     "ufi.ztedevice.com"
 )
@@ -105,24 +122,12 @@ fun Route.anyProxyModule(context: Context) {
             } else null
 
             // 构建请求头
-            val headersBuilder = Headers.Builder()
-            for ((key, values) in call.request.headers.entries()) {
-                if (key.startsWith("kano-", ignoreCase = true)) {
-                    KanoLog.d(TAG,"代理请求头检测到$key=$values，已去掉前缀")
-                    if(key.contains("kano-cookie", ignoreCase = true)) {
-                        headersBuilder.add("Cookie", values.first())
-                    }else {
-                        headersBuilder.addUnsafeNonAscii(key.removePrefix("kano-"), values.first())
-                    }
-                } else if (isSafeHeader(key)) {
-                    headersBuilder.addUnsafeNonAscii(key, values.first())
-                }
-            }
+            val headers = proxyRequestHeaders(call.request.headers.entries())
 
             val request = Request.Builder()
                 .url(targetUrl)
                 .method(method, requestBody)
-                .headers(headersBuilder.build())
+                .headers(headers)
                 .build()
 
             try {

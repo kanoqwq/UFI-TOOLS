@@ -116,9 +116,7 @@ class ADBService : Service() {
 
             // 等文件拷贝完成后再继续
             startAdbKeepAliveTask(applicationContext)
-            // iperf3 is now started on demand through /api/iperf3. This only cleans up the
-            // permanent process left by older versions.
-            killProcessByName("iperf3")
+            com.minikano.f50_sms.utils.Iperf3Manager.initialize(applicationContext)
 
             handler.post(runnableSMSAndDataFlowCheck)
             handler.post(runnableSMB)
@@ -573,6 +571,7 @@ class ADBService : Service() {
         adbExecutor.shutdownNow()
         adbMaintenanceExecutor.shutdownNow()
         adbWatchdogExecutor.shutdownNow()
+        com.minikano.f50_sms.utils.Iperf3Manager.shutdown()
 
         if (::batteryReceiver.isInitialized) {
             unregisterReceiver(batteryReceiver)

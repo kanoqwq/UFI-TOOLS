@@ -93,7 +93,8 @@ internal object CurlTemplate {
             }
             mark?.toString() ?: match.value
         }
-        val items = parse(KanoUtils.parseShellArgs(marked.trimIndent().replaceFirst("curl", "")))
+        val tokens = splitArgs(marked.trimIndent())
+        val items = parse(if (tokens.firstOrNull() == "curl") tokens.drop(1) else tokens)
         // Headers and encoding are decided separately for each request
         val requests = arrayListOf(ArrayList<Item>())
         for (item in items) {
@@ -103,11 +104,55 @@ internal object CurlTemplate {
         return requests.flatMap { Renderer(it, values).render() }
     }
 
+    // Keep quoted fragments attached to their argument, e.g. --data='a b' or -H"X: y".
+    // This only tokenizes: command substitution and variable expansion are never evaluated.
+    private fun splitArgs(command: String): List<String> {
+        val result = ArrayList<String>()
+        val token = StringBuilder()
+        var quote: Char? = null
+        var started = false
+        var i = 0
+        while (i < command.length) {
+            val char = command[i]
+            when {
+                char == '\\' && quote != '\'' -> {
+                    require(i + 1 < command.length) { "curl模板末尾的转义符不完整" }
+                    val next = command[++i]
+                    if (quote == '"' && next !in "\"\\$`\n") token.append('\\')
+                    if (next != '\n') token.append(next)
+                    started = true
+                }
+                quote != null -> if (char == quote) quote = null else token.append(char)
+                char == '\'' || char == '"' -> {
+                    quote = char
+                    started = true
+                }
+                char.isWhitespace() -> {
+                    if (started) result.add(token.toString())
+                    token.setLength(0)
+                    started = false
+                }
+                else -> { token.append(char); started = true }
+            }
+            i++
+        }
+        require(quote == null) { "curl模板的引号未闭合" }
+        if (started) result.add(token.toString())
+        return result
+    }
+
     private fun parse(tokens: List<String>): List<Item> {
         val items = ArrayList<Item>()
         val rest = tokens.iterator()
         while (rest.hasNext()) {
             val token = rest.next()
+            // curl accepts --option=value as well as --option value. Split before rendering
+            // so a placeholder in the value cannot be mistaken for a URL.
+            val equalsAt = if (token.startsWith("--")) token.indexOf('=') else -1
+            if (equalsAt > 2) {
+                items.add(Item(token.substring(0, equalsAt), token.substring(equalsAt + 1)))
+                continue
+            }
             if (token in LONG_WITH_VALUE) {
                 items.add(Item(token, if (rest.hasNext()) rest.next() else null))
                 continue
@@ -248,7 +293,7 @@ internal object CurlTemplate {
             }
             val quoted = JsonPrimitive(if (inner != null) jsonEncode(inner, value) else value).toString()
             return when {
-                open != null || !JSON_START.containsMatchIn(prefix) -> quoted.substring(1, quoted.length - 1)
+                open != null || prefix.trimStart().firstOrNull() !in listOf('{', '[') -> quoted.substring(1, quoted.length - 1)
                 JSON_NUMBER.matches(value) -> value
                 else -> quoted
             }

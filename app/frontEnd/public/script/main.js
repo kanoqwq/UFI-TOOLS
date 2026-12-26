@@ -4070,6 +4070,80 @@ function main_func() {
     }
 
     //无限测速
+    let iperf3State = null
+    let iperf3Busy = false
+    let iperf3EnabledSwitch = null
+    let iperf3AutoStartSwitch = null
+
+    const renderIperf3Status = (state) => {
+        iperf3State = state
+        iperf3EnabledSwitch?.update(state.enabled === true)
+        iperf3AutoStartSwitch?.update(state.auto_start === true)
+        const status = document.querySelector('#iperf3Status')
+        if (status) status.textContent = state.enabled && state.hosts?.length
+            ? (state.hosts || []).map(host => `${host}:${state.port}`).join(' / ')
+            : state.error || t('iperf3_stopped')
+    }
+
+    const setIperf3Busy = (busy) => {
+        iperf3Busy = busy
+        for (const control of [iperf3EnabledSwitch, iperf3AutoStartSwitch]) {
+            const input = control?.querySelector('input')
+            if (input) input.disabled = busy
+        }
+    }
+
+    const updateIperf3 = async (changes) => {
+        if (iperf3Busy) return
+        setIperf3Busy(true)
+        try {
+            const response = await fetchWithTimeout(`${KANO_baseURL}/iperf3`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(changes),
+            })
+            const state = await response.json()
+            if (!response.ok || state.result !== 'success') throw new Error(state.error || t('toast_set_failed'))
+            renderIperf3Status(state)
+            createToast(t('toast_set_success'), 'green')
+        } catch (error) {
+            if (iperf3State) renderIperf3Status(iperf3State)
+            createToast(error.message || t('toast_set_failed'), 'red')
+        } finally {
+            setIperf3Busy(false)
+        }
+    }
+
+    const openSpeedTestModal = async () => {
+        if (!(await initRequestData())) {
+            createToast(t('toast_please_login'), 'red')
+            return
+        }
+        if (!iperf3EnabledSwitch) {
+            iperf3EnabledSwitch = createSwitch({
+                text: '', value: false, onChange: enabled => updateIperf3({ enabled }),
+            })
+            iperf3AutoStartSwitch = createSwitch({
+                text: '', value: false, onChange: auto_start => updateIperf3({ auto_start }),
+            })
+            document.querySelector('#iperf3EnabledSwitch').appendChild(iperf3EnabledSwitch)
+            document.querySelector('#iperf3AutoStartSwitch').appendChild(iperf3AutoStartSwitch)
+        }
+        showModal('#speedTestModal')
+        if (iperf3Busy) return
+        setIperf3Busy(true)
+        try {
+            const response = await fetchWithTimeout(`${KANO_baseURL}/iperf3`)
+            const state = await response.json()
+            if (!response.ok || state.error && state.enabled == null) throw new Error(state.error || t('toast_request_failed'))
+            renderIperf3Status(state)
+        } catch (error) {
+            createToast(error.message || t('toast_request_failed'), 'red')
+        } finally {
+            setIperf3Busy(false)
+        }
+    }
+
     let loopSpeedTestTimer = null;
     const handleLoopMode = async (e) => {
         if (!(await initRequestData())) {
@@ -6854,9 +6928,23 @@ echo ${flag ? '1' : '0'} > /sys/devices/system/cpu/cpu3/online
     }
     getSELinuxStatus()
 
+    let termsChecking = false
     const initTerms = async () => {
-        if (!(await initRequestData())) {
-            return null
+        if (termsChecking || ACCEPT_TERMS) return
+        termsChecking = true
+        try {
+            if (await getTermsAcceptance()) {
+                localStorage.setItem('read_terms', '1')
+                return
+            }
+        } catch {
+            return
+        } finally {
+            termsChecking = false
+        }
+        if (document.querySelector('#kano_terms')) {
+            showModal('#kano_terms')
+            return
         }
         // 用户协议
         const md = createModal({
@@ -6871,42 +6959,32 @@ echo ${flag ? '1' : '0'} > /sys/devices/system/cpu/cpu3/online
                 createToast(t('please_accept_terms'))
                 return false
             },
-            onConfirm: () => {
+            onConfirm: async () => {
                 const text = document.querySelector("#kano_term_confirm_text")
                 // 哎呀，你怎么又没认真看😯
                 if (text.value.trim() != t("term_confirm_text")) {
                     createToast(t('please_read_terms'))
                     return false
                 }
-                fetchWithTimeout(`${KANO_baseURL}/accept_terms`, {
-                    method: "post",
-                    headers: common_headers,
-                }).then(r => r.json()).then(res => {
-                    if (res.result == "success") {
-                        createToast(t('accept'))
-                    }
-                }).finally((res) => {
-                    //同意后检查弱口令
-                    initCheckWeakToken()
-                })
-                return true
+                try {
+                    const response = await fetchWithTimeout(`${KANO_baseURL}/accept_terms`, {
+                        method: "post",
+                    })
+                    const res = await response.json()
+                    if (!response.ok || res.result !== 'success') throw new Error(t('toast_set_failed'))
+                    ACCEPT_TERMS = true
+                    localStorage.setItem('read_terms', '1')
+                    createToast(t('accept'))
+                    initCheckWeakToken().catch(console.error)
+                    return true
+                } catch (error) {
+                    createToast(error.message || t('toast_set_failed'), 'red')
+                    return false
+                }
             },
             content: `${t('useTerms')}<div style="font-size: .9rem;margin-top: 10px;"><span>${t('please_input')}:"${t('term_confirm_text')}"</span><input id="kano_term_confirm_text" type="text" style="width: 100%;margin: 6px 0;padding: 6px;"></div>`
         })
-        const cache = localStorage.getItem('read_terms')
-        try {
-            if (await getTermsAcceptance()) {
-                if (cache != "1") {
-                    localStorage.setItem('read_terms', '1')
-                }
-                return
-            }
-            showModal(md.id)
-        } catch {
-            if (cache != "1" && cache != null && cache != undefined) {
-                showModal(md.id)
-            }
-        }
+        showModal(md.id)
     }
     initTerms()
 
@@ -8479,6 +8557,7 @@ echo ${flag ? '1' : '0'} > /sys/devices/system/cpu/cpu3/online
     // initSimCardPin()
     //挂载方法到window
     const methods = {
+        openSpeedTestModal,
         exportPlugin,
         handleUFIDataManagementFormSubmit,
         switchDataMgrMethodTab,

@@ -88,7 +88,7 @@
                             <button id="DataUsageHistory" onclick="openDataUsageHistory()" class="btn"
                                 data-i18n="data_usage_history_btn">流量历史</button>
                             <button id="SpeedTestBtn" class="btn" data-i18n="speed_test"
-                                onclick="showModal('#speedTestModal')">内网测速</button>
+                                onclick="openSpeedTestModal()">内网测速</button>
                             <button id="CellularSpeedTestBtn" class="btn" data-i18n="cellular_speed_test"
                                 onclick="createToast(t('please_login'),'red')">流量测速</button>
                             <button id="ClientManagement" class="btn" data-i18n="client_mgmt">接入设备</button>
@@ -1812,6 +1812,15 @@
                 <div class="title" data-i18n="modal_speedtest_title">内网测速(不准)</div>
 
                 <div class="content" style="overflow-y: scroll; padding: 15px; width: 66vw; max-width: 400px;">
+                    <div class="item" style="display: flex;align-items: center;justify-content: space-between;margin: 10px auto;">
+                        <span data-i18n="iperf3_enable">启用 iperf3 服务</span>
+                        <div id="iperf3EnabledSwitch"></div>
+                    </div>
+                    <div class="item" style="display: flex;align-items: center;justify-content: space-between;margin: 10px auto;">
+                        <span data-i18n="iperf3_auto_start">iperf3 开机自启</span>
+                        <div id="iperf3AutoStartSwitch"></div>
+                    </div>
+                    <div id="iperf3Status" style="font-size: 12px;word-break: break-all;margin: 10px auto;"></div>
                     <div class="item" style="margin: 10px auto;">
                         <label style="display: flex; font-size: 14px; align-items: center;">
                             <span data-i18n="speedtest_block_size_label">块大小(8MB 最大 1024)：</span>

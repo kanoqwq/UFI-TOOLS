@@ -20,6 +20,7 @@ object KanoAuth {
             "/api/get_custom_head",
             "/api/version_info",
             "/api/need_token",
+            "/api/accept_terms",
             "/api/get_theme",
             "/api/SELinux"
         )

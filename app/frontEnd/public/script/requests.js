@@ -14,7 +14,8 @@ const originFetch = window.fetch;
 // Whether the request is same-origin; login data may only be sent to this device
 const isSameOriginUrl = (url) => {
     try {
-        return new URL(url, window.location.href).origin === window.location.origin
+        const value = typeof Request !== 'undefined' && url instanceof Request ? url.url : url
+        return new URL(value, window.location.href).origin === window.location.origin
     } catch {
         return false
     }
@@ -40,23 +41,24 @@ const isSameOriginUrl = (url) => {
     }
 
     window.fetch = async (input, init = {}) => {
-        const headers = new Headers(init.headers || {});
+        const request = typeof Request !== 'undefined' && input instanceof Request ? input : null;
+        const headers = new Headers(init.headers ?? request?.headers ?? {});
         const t = Date.now();
-        const method = (init.method || 'GET').toUpperCase();
+        const method = (init.method || request?.method || 'GET').toUpperCase();
 
-        // Do not sign requests to third-party addresses, and drop the login token and kano-* headers
-        // passed by mistake (an authorization header of the caller's own is kept)
+        // Direct third-party requests must never carry UFI credentials. Custom destination
+        // authentication belongs in kano-authorization on a same-origin /api/proxy request.
         if (!isSameOriginUrl(input)) {
-            const auth = headers.get('authorization')
-            if (auth === String(common_headers.authorization) || auth === localStorage.getItem('kano_sms_token')) {
-                headers.delete('authorization')
-            }
-            Array.from(headers.keys()).filter(key => key.startsWith('kano-')).forEach(key => headers.delete(key))
+            headers.delete('authorization')
+            Array.from(headers.keys())
+                .filter(key => key.startsWith('kano-') || key === 'kanosign')
+                .forEach(key => headers.delete(key))
             return of(input, { ...init, headers });
         }
 
+        const urlPath = new URL(request ? request.url : input, window.location.href).pathname;
         //无感验证anyProxy
-        if (input.startsWith('/api/proxy')) {
+        if (urlPath === '/api/proxy' || urlPath.startsWith('/api/proxy/')) {
             let _token = common_headers.authorization
             if (!_token) {
                 _token = localStorage.getItem('kano_sms_token')
@@ -66,15 +68,6 @@ const isSameOriginUrl = (url) => {
             }
         }
 
-        // 提取纯路径（不含 query）
-        let urlPath = '';
-        try {
-            const url = new URL(input, window.location.origin);
-            urlPath = url.pathname;
-        } catch (e) {
-            console.warn('无效的URL:', input);
-            urlPath = input; // fallback
-        }
         // 没啥用，只是起到混淆作用
         const signature = hmacSignature('minikano_kOyXz0Ciz4V7wR0IeKmJFYFQ20jd', 'minikano' + method + urlPath + t);
 
@@ -507,10 +500,13 @@ function originFetchWithTimeout(url = '', options = {}, timeout = 10000) {
 function fetchWithTimeout(url = '', options = {}, timeout = 10000) {
     const controller = new AbortController()
     const tid = setTimeout(() => controller.abort(), timeout);
+    const headers = new Headers(isSameOriginUrl(url) ? common_headers : undefined)
+    const requestHeaders = typeof Request !== 'undefined' && url instanceof Request ? url.headers : undefined
+    new Headers(options.headers ?? requestHeaders).forEach((value, key) => headers.set(key, value))
     return fetch(url, {
         ...options,
         signal: controller.signal,
-        headers: isSameOriginUrl(url) ? { ...common_headers } : (options.headers || {})
+        headers,
     })
         .then(response => {
             // 处理响应
