@@ -1,11 +1,16 @@
 #!/system/bin/sh
 
+umask 077
+
 PKG="com.minikano.f50_sms"
 ACT="com.minikano.f50_sms.MainActivity"
 CHECK_INTERVAL=30
-LOG_FILE="/sdcard/ufi_keep_alive.log"
+# Only root can enter this directory, samba_exec.sh creates it
+STATE_DIR="/data/adb/ufi_tools"
+LOG_FILE="$STATE_DIR/ufi_keep_alive.log"
 MAX_LOG_SIZE=$((1024 * 1024))
-LOCK_DIR="/data/local/tmp/ufi_keep_alive.lock"
+LOCK_DIR="$STATE_DIR/ufi_keep_alive.lock"
+OLD_LOCK_DIR="/data/local/tmp/ufi_keep_alive.lock"
 PID_FILE="$LOCK_DIR/pid"
 
 is_ufi_running() {
@@ -14,7 +19,7 @@ is_ufi_running() {
 
 is_guard_running() {
     _pid="$1"
-    [ -n "$_pid" ] || return 1
+    case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "/proc/$_pid/cmdline" ] || return 1
     # Let cat handle /proc read errors; old tr must only read from a pipe.
     cat "/proc/$_pid/cmdline" 2>/dev/null | tr '\000' ' ' | grep 'ufi_keep_alive[.]sh' >/dev/null 2>&1
@@ -44,6 +49,16 @@ fi
 echo $$ > "$PID_FILE"
 trap 'rm -rf "$LOCK_DIR"' EXIT
 trap 'exit 0' INT TERM HUP
+
+# Stop the guard started by an older version, it still uses the old lock.
+if [ -d "$OLD_LOCK_DIR" ]; then
+    _old_pid=
+    [ -f "$OLD_LOCK_DIR/pid" ] && _old_pid=$(head -c 16 "$OLD_LOCK_DIR/pid" 2>/dev/null)
+    if [ "$_old_pid" != "$$" ] && is_guard_running "$_old_pid"; then
+        kill "$_old_pid" 2>/dev/null
+    fi
+    rm -rf "$OLD_LOCK_DIR"
+fi
 
 rotate_log
 echo "[`date`] UFI-TOOLS keep-alive started, pid=$$" >> "$LOG_FILE"

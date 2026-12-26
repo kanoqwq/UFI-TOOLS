@@ -1115,6 +1115,9 @@ const saveConfig = async (file, outputFile) => {
     }
 }
 
+// Boot script; runs as root, and only root can read or write it
+const UFI_BOOT_SCRIPT_PATH = '/data/data/com.minikano.f50_sms/files/ufi_root/ufi_tools_boot.sh'
+
 const handleEditBootScriptModal = async () => {
     if (!(await checkAdvancedFunc())) {
         createToast(t("need_advance_func"), 'pink')
@@ -1122,7 +1125,7 @@ const handleEditBootScriptModal = async () => {
     }
 
     const res = await runShellWithRoot(`
-        timeout 5s  awk '{print}' /sdcard/ufi_tools_boot.sh
+        timeout 5s  awk '{print}' ${UFI_BOOT_SCRIPT_PATH}
         `)
     if (!res.success) return createToast(t('read_file_fail'), 'red')
 
@@ -1162,7 +1165,7 @@ const handleEditBootScriptModal = async () => {
             v = '#!/system/bin/sh\n# put script content here!!!\nsync\n\n'
         }
         const file = new File([v], "ufi_tools_boot.sh", { type: "text/plain" });
-        if (! await saveConfig(file, "/sdcard/ufi_tools_boot.sh")) {
+        if (! await saveConfig(file, UFI_BOOT_SCRIPT_PATH)) {
             return createToast(t('toast_save_failed'), 'pink')
         }
         createToast(t('toast_save_success_sync'), 'green')
