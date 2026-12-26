@@ -13,6 +13,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.MutableLiveData
 import com.minikano.f50_sms.configs.AppMeta
 import com.minikano.f50_sms.utils.KanoLog
 import com.minikano.f50_sms.utils.KanoUtils
@@ -21,9 +23,13 @@ import com.minikano.f50_sms.utils.WakeLock
 import kotlin.concurrent.thread
 
 class WebService : Service() {
+    companion object {
+        // Server status, shared only inside the app process
+        val serverStatus = MutableLiveData<Boolean>()
+    }
+
     private var webServer: KanoWebServer? = null
     private val port = 2333
-    private val SERVER_INTENT = "com.minikano.f50_sms.SERVER_STATUS_CHANGED"
     private val UI_INTENT = "com.minikano.f50_sms.UI_STATUS_CHANGED"
 
     @Volatile
@@ -71,7 +77,9 @@ class WebService : Service() {
         }
 
         // 注册广播接收器
-        registerReceiver(statusReceiver, IntentFilter(UI_INTENT), Context.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(
+            this, statusReceiver, IntentFilter(UI_INTENT), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         startForeground(114514, createNotification())
 
         allowAutoReStart = true
@@ -87,7 +95,7 @@ class WebService : Service() {
         Thread {
             synchronized(serverLock) {
                 if (webServer != null) {
-                    sendStickyBroadcast(Intent(SERVER_INTENT).putExtra("status", true))
+                    serverStatus.postValue(true)
                     return@synchronized
                 }
 
@@ -98,12 +106,12 @@ class WebService : Service() {
                     val server = KanoWebServer(applicationContext, 2333, currentIp)
                     server.start()
                     webServer = server
-                    sendStickyBroadcast(Intent(SERVER_INTENT).putExtra("status", true))
+                    serverStatus.postValue(true)
                     Log.d("UFI_TOOLS_LOG", "启动服务成功，地址：http://0.0.0.0:$port")
                 } catch (fallbackEx: Exception) {
                     webServer = null
                     Log.e("UFI_TOOLS_LOG", "服务启动失败: ${fallbackEx.message}")
-                    sendStickyBroadcast(Intent(SERVER_INTENT).putExtra("status", false))
+                    serverStatus.postValue(false)
                 }
             }
         }.start()
@@ -116,14 +124,14 @@ class WebService : Service() {
                 allowAutoReStart = false
 
                 val server = webServer ?: run {
-                    sendStickyBroadcast(Intent(SERVER_INTENT).putExtra("status", false))
+                    serverStatus.postValue(false)
                     return@synchronized
                 }
 
                 try {
                     server.stop()
                     webServer = null
-                    sendStickyBroadcast(Intent(SERVER_INTENT).putExtra("status", false))
+                    serverStatus.postValue(false)
                     Log.d("UFI_TOOLS_LOG", "Web server stopped")
                 } catch (e: Exception) {
                     Log.e("UFI_TOOLS_LOG", "停止服务失败: ${e.message}", e)
