@@ -451,7 +451,8 @@ class ShellKano {
                     addAll(args)
                 }
 
-                KanoLog.d("UFI_TOOLS_LOG", "执行命令: ${command.joinToString(" ")}")
+                // The arguments may contain forwarding keys and SMS content, so keep them out of the log
+                KanoLog.d("UFI_TOOLS_LOG", "执行命令: ${outFile.name}（${args.size}个参数）")
 
                 val startedProcess = ProcessBuilder(command)
                     .redirectErrorStream(true)
