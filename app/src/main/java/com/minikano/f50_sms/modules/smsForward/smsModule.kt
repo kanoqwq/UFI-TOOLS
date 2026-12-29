@@ -511,4 +511,57 @@ fun Route.smsModule(context: Context) {
         }
     }
 
+
+    //复用已保存的 SMTP 配置发送自定义邮件（支持按条指定发件人显示名、标题和正文）
+    post("/api/sms_forward_mail/send") {
+        try {
+            val raw = call.receiveText()
+            val json = JSONObject(raw)
+
+            val subject = json.optString("subject", "").trim()
+            val mailBody = json.optString("body", "")
+            val fromName = json.optString("from_name", "").trim()
+            val isHtml = json.optBoolean("is_html", false)
+
+            if (subject.isEmpty() || mailBody.isBlank()) {
+                throw IllegalArgumentException("缺少必要参数：subject 或 body")
+            }
+
+            val forwardDevInfo: Boolean? = if (json.has("forward_dev_info") && !json.isNull("forward_dev_info")) {
+                when (val v = json.get("forward_dev_info")) {
+                    is Boolean -> v
+                    is Number -> v.toInt() == 1
+                    is String -> v.trim() == "1" || v.trim().equals("true", ignoreCase = true)
+                    else -> null
+                }
+            } else {
+                null
+            }
+
+            SmsPoll.sendCustomEmail(
+                context = context,
+                subject = subject,
+                body = mailBody,
+                fromName = fromName,
+                isHtml = isHtml,
+                forwardDevInfo = forwardDevInfo
+            )
+
+            call.response.headers.append("Access-Control-Allow-Origin", "*")
+            call.respondText(
+                """{"result":"success"}""",
+                ContentType.Application.Json,
+                HttpStatusCode.OK
+            )
+        } catch (e: Exception) {
+            KanoLog.d(TAG, "自定义SMTP发信出错：${e.message}")
+            call.response.headers.append("Access-Control-Allow-Origin", "*")
+            val errJson = JSONObject().put("error", e.message ?: "自定义SMTP发信出错").toString()
+            call.respondText(
+                errJson,
+                ContentType.Application.Json,
+                HttpStatusCode.InternalServerError
+            )
+        }
+    }
 }
