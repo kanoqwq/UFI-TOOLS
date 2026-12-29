@@ -219,6 +219,82 @@ object SmsPoll {
         )
     }
 
+    //复用已保存的 SMTP 配置发送自定义标题/发件人名/正文的邮件（供插件或外部调用）
+    fun sendCustomEmail(
+        context: Context,
+        subject: String,
+        body: String,
+        fromName: String = "",
+        isHtml: Boolean = false,
+        forwardDevInfo: Boolean? = null
+    ) {
+        val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        val smtpHost = sharedPrefs.getString("kano_smtp_host", null)
+        val smtpTo = sharedPrefs.getString("kano_smtp_to", null)
+        val smtpPort = sharedPrefs.getString("kano_smtp_port", null)
+        val username = sharedPrefs.getString("kano_smtp_username", null)
+        val password = sharedPrefs.getString("kano_smtp_password", null)
+
+        if (smtpHost.isNullOrEmpty() || smtpTo.isNullOrEmpty() || smtpPort.isNullOrEmpty()
+            || username.isNullOrEmpty() || password.isNullOrEmpty()
+        ) {
+            throw IllegalStateException("SMTP 配置不完整，请先在邮件转发设置中保存有效配置")
+        }
+
+        val smtpFrom = sharedPrefs.getString("kano_smtp_from", "") ?: ""
+        val savedFromName = sharedPrefs.getString("kano_smtp_from_name", "") ?: ""
+        val actualFromName = fromName.trim().ifEmpty { savedFromName }
+
+        val shouldForwardDeviceInfo = forwardDevInfo
+            ?: ((sharedPrefs.getString("kano_smtp_forward_device_info", "0") ?: "0") == "1")
+
+        var finalBody = body
+        if (shouldForwardDeviceInfo) {
+            val statusTpl = if (isHtml) {
+                """
+                <hr/>
+                <p><b>🌐 当日用量: </b>{{daily-flow}}</p>
+                <p><b>🌛 月用量(高级后台统计): </b>{{monthly-flow-count}}</p>
+                <p><b>🌛 月用量(官方后台统计): </b>{{monthly-flow-sum}}</p>
+                <p><b>🔥 CPU温度: </b>{{cpu-temp}}</p>
+                <p><b>🖥️ CPU占用: </b>{{cpu-usage}}</p>
+                <p><b>🧠 内存占用: </b>{{mem-usage}}</p>
+                <p><b>🔋 电池信息: </b>{{battery-level}} {{battery-current}} {{battery-voltage}}</p>
+                <p><b>⏱️ 开机时长: </b>{{boot-time}}</p>
+                <p><b>📱 设备名称: </b>{{model}}({{nickname}})</p>
+                <p><b>📦 APP版本: </b>{{app-ver}}</p>
+                """.trimIndent()
+            } else {
+                """
+
+                --- 设备信息 ---
+                当日用量: {{daily-flow}}
+                月用量(高级后台统计): {{monthly-flow-count}}
+                月用量(官方后台统计): {{monthly-flow-sum}}
+                CPU温度: {{cpu-temp}}
+                CPU占用: {{cpu-usage}}
+                内存占用: {{mem-usage}}
+                电池信息: {{battery-level}} {{battery-current}} {{battery-voltage}}
+                开机时长: {{boot-time}}
+                设备名称: {{model}}({{nickname}})
+                APP版本: {{app-ver}}
+                """.trimIndent()
+            }
+            val statusText = buildStatusSmsMsg(statusTpl, context, TAG)
+            finalBody = "$body\n$statusText"
+        }
+
+        val smtpClient = KanoSMTP(smtpHost, smtpPort, username, password, smtpFrom, actualFromName)
+        KanoLog.d(TAG, "发送自定义 SMTP 邮件：[发件人名：$actualFromName] [标题：$subject]")
+        smtpClient.sendEmail(
+            to = smtpTo,
+            subject = subject,
+            body = finalBody,
+            isHTML = isHtml
+        )
+    }
+
     //通过钉钉webhook转发
     fun forwardSmsByDingTalk(sms_data: SmsInfo?, context: Context,notSMS: Boolean = false) {
         if (sms_data == null) return
