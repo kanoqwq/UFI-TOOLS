@@ -76,12 +76,12 @@ class KanoSMTP(
                         setFrom(InternetAddress(from))
                     }
                     setRecipients(Message.RecipientType.TO, InternetAddress.parse(to))
-                    setSubject(subject)
+                    setSubject(subject, "utf-8")
                     if(isHTML) {
                         setContent(body,"text/html; charset=utf-8")
                     }
                     else {
-                        setText(body)
+                        setText(body, "utf-8")
                     }
                 }
 
